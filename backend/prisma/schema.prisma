@@ -1,0 +1,431 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+enum Role {
+  STUDENT
+  FACULTY
+  LIBRARIAN
+  ADMIN
+}
+
+enum NoticeCategory {
+  EXAM
+  ACADEMIC
+  EVENTS
+  PLACEMENT
+  SCHOLARSHIP
+  DEPARTMENT
+  LIBRARY
+  GENERAL
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+}
+
+enum BookIssueStatus {
+  ISSUED
+  RETURNED
+  OVERDUE
+}
+
+enum BookCopyStatus {
+  AVAILABLE
+  ISSUED
+  LOST
+  DAMAGED
+}
+
+enum NotificationType {
+  NOTICE
+  EXAM
+  ASSIGNMENT
+  TIMETABLE
+  LIBRARY_DUE
+  LIBRARY_AVAILABLE
+  ATTENDANCE
+  GENERAL
+}
+
+enum ReservationStatus {
+  PENDING
+  FULFILLED
+  CANCELLED
+  EXPIRED
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  code      String   @unique
+  createdAt DateTime @default(now())
+
+  students  StudentProfile[]
+  faculty   FacultyProfile[]
+  notices   Notice[]
+  timetable TimetableEntry[]
+  documents Document[]
+  assignments Assignment[]
+  exams     Exam[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  studentProfile   StudentProfile?
+  facultyProfile   FacultyProfile?
+  librarianProfile LibrarianProfile?
+
+  uploadedDocuments Document[]      @relation("DocumentUploader")
+  authoredNotices   Notice[]        @relation("NoticeAuthor")
+  notifications     Notification[]
+  assignments       Assignment[]    @relation("AssignmentAuthor")
+}
+
+model StudentProfile {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  departmentId      String
+  department        Department @relation(fields: [departmentId], references: [id])
+  year              Int
+  semester          Int
+  section            String
+  rollNumber        String   @unique
+  libraryCardId     String   @unique
+  photoUrl          String?
+  mobileNumber      String?
+  // Null = unrestricted (today's default for every existing/seeded student). Only set once a
+  // student applies for the optional time-bound card and a librarian approves it.
+  cardValidUntil    DateTime?
+  createdAt         DateTime @default(now())
+
+  attendanceRecords AttendanceRecord[]
+  bookIssues        BookIssue[]
+  bookReservations  BookReservation[]
+  libraryVisits     LibraryVisit[]
+  fines             Fine[]
+  grades            Grade[]
+  cardApplications  LibraryCardApplication[]
+}
+
+model FacultyProfile {
+  id           String     @id @default(cuid())
+  userId       String     @unique
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  designation  String
+  createdAt    DateTime   @default(now())
+
+  timetableEntries TimetableEntry[]
+}
+
+model LibrarianProfile {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model TimetableEntry {
+  id           String          @id @default(cuid())
+  departmentId String
+  department   Department      @relation(fields: [departmentId], references: [id])
+  year         Int
+  semester     Int
+  section      String
+  dayOfWeek    Int // 0 = Sunday .. 6 = Saturday
+  startTime    String // "09:00"
+  endTime      String // "10:00"
+  subject      String
+  facultyId    String?
+  faculty      FacultyProfile? @relation(fields: [facultyId], references: [id], onDelete: SetNull)
+  facultyName  String
+  room         String
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  changeLogs        TimetableChangeLog[]
+  attendanceRecords AttendanceRecord[]
+
+  @@index([departmentId, year, semester, section, dayOfWeek])
+  @@index([facultyId, dayOfWeek])
+}
+
+/// Records what changed on a TimetableEntry (room/time/subject edits, or deletion) so the
+/// assistant can answer "did my timetable change?" and the notification system can tell affected
+/// students, rather than just exposing the current state with no history.
+model TimetableChangeLog {
+  id           String   @id @default(cuid())
+  entryId      String?
+  entry        TimetableEntry? @relation(fields: [entryId], references: [id], onDelete: SetNull)
+  departmentId String
+  year         Int
+  semester     Int
+  section      String
+  dayOfWeek    Int
+  changeType   String // "CREATED" | "UPDATED" | "DELETED"
+  summary      String // human-readable description, e.g. "Room changed from 101 to 203"
+  changedAt    DateTime @default(now())
+
+  @@index([departmentId, year, semester, section, changedAt])
+}
+
+model AttendanceRecord {
+  id               String           @id @default(cuid())
+  studentId        String
+  student          StudentProfile   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  date             DateTime
+  subject          String
+  status           AttendanceStatus
+  timetableEntryId String?
+  timetableEntry   TimetableEntry?  @relation(fields: [timetableEntryId], references: [id], onDelete: SetNull)
+  createdAt        DateTime         @default(now())
+
+  // One attendance record per student per scheduled class session per day — lets faculty re-open
+  // and edit the same day's roll call without creating duplicates.
+  @@unique([studentId, timetableEntryId, date])
+  @@index([studentId, subject])
+}
+
+model Notice {
+  id           String         @id @default(cuid())
+  title        String
+  body         String
+  category     NoticeCategory
+  departmentId String?
+  department   Department?    @relation(fields: [departmentId], references: [id])
+  authorId     String
+  author       User           @relation("NoticeAuthor", fields: [authorId], references: [id])
+  fileUrl      String?
+  createdAt    DateTime       @default(now())
+
+  @@index([category, departmentId])
+}
+
+model Assignment {
+  id           String     @id @default(cuid())
+  title        String
+  description  String
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  year         Int
+  semester     Int
+  dueDate      DateTime
+  facultyId    String
+  faculty      User       @relation("AssignmentAuthor", fields: [facultyId], references: [id])
+  fileUrl      String?
+  createdAt    DateTime   @default(now())
+}
+
+/// A source document ingested into the knowledge base (notice, policy, circular, FAQ, manual upload).
+model Document {
+  id           String     @id @default(cuid())
+  title        String
+  category     String
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id])
+  accessRole   Role?      // null = visible to all roles
+  filePath     String
+  uploadedById String
+  uploadedBy   User       @relation("DocumentUploader", fields: [uploadedById], references: [id])
+  createdAt    DateTime   @default(now())
+
+  chunks DocumentChunk[]
+}
+
+/// A chunk of a Document with its embedding vector, used for RAG retrieval.
+/// `embedding` is `Unsupported("vector")` because Prisma Client cannot read/write
+/// pgvector columns directly — see src/services/rag/vectorStore.ts for raw SQL access.
+model DocumentChunk {
+  id         String   @id @default(cuid())
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  chunkIndex Int
+  pageNumber Int?
+  content    String
+  embedding  Unsupported("vector(1024)")?
+  createdAt  DateTime @default(now())
+
+  @@index([documentId])
+}
+
+model Book {
+  id        String   @id @default(cuid())
+  isbn      String   @unique
+  title     String
+  author    String
+  category  String
+  createdAt DateTime @default(now())
+
+  copies       BookCopy[]
+  reservations BookReservation[]
+}
+
+/// A single physical copy of a Book. Availability is derived by counting copies with status
+/// AVAILABLE rather than a cached counter on Book, so it can't drift out of sync with reality.
+model BookCopy {
+  id         String         @id @default(cuid())
+  bookId     String
+  book       Book           @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  copyNumber String
+  status     BookCopyStatus @default(AVAILABLE)
+  createdAt  DateTime       @default(now())
+
+  issues BookIssue[]
+
+  @@unique([bookId, copyNumber])
+  @@index([bookId, status])
+}
+
+/// A student's hold on a book with zero available copies, fulfilled manually by a librarian
+/// when a copy is returned (no automatic fulfillment in this prototype).
+model BookReservation {
+  id         String            @id @default(cuid())
+  bookId     String
+  book       Book              @relation(fields: [bookId], references: [id])
+  studentId  String
+  student    StudentProfile    @relation(fields: [studentId], references: [id])
+  reservedAt DateTime          @default(now())
+  expiresAt  DateTime?
+  status     ReservationStatus @default(PENDING)
+
+  @@index([studentId, status])
+  @@index([bookId, status])
+}
+
+model BookIssue {
+  id         String          @id @default(cuid())
+  bookCopyId String
+  bookCopy   BookCopy        @relation(fields: [bookCopyId], references: [id])
+  studentId  String
+  student    StudentProfile  @relation(fields: [studentId], references: [id])
+  issueDate  DateTime        @default(now())
+  dueDate    DateTime
+  returnDate DateTime?
+  status     BookIssueStatus @default(ISSUED)
+
+  fines Fine[]
+
+  @@index([studentId, status])
+}
+
+/// A fine owed for returning a book late (₹2/day past due, per the library policy). Created when
+/// the book is returned, not while still overdue — the exact amount isn't known until then.
+model Fine {
+  id          String    @id @default(cuid())
+  studentId   String
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  bookIssueId String?
+  bookIssue   BookIssue? @relation(fields: [bookIssueId], references: [id], onDelete: SetNull)
+  amount      Int // rupees
+  reason      String
+  paid        Boolean   @default(false)
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([studentId, paid])
+}
+
+/// A scheduled exam — the basis for both the hall-ticket download and grade entry.
+model Exam {
+  id           String     @id @default(cuid())
+  title        String
+  subject      String
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  year         Int
+  semester     Int
+  examDate     DateTime
+  startTime    String
+  room         String
+  createdAt    DateTime   @default(now())
+
+  grades Grade[]
+
+  @@index([departmentId, year, semester])
+}
+
+/// A student's marks for one exam, entered by faculty.
+model Grade {
+  id            String         @id @default(cuid())
+  studentId     String
+  student       StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  examId        String
+  exam          Exam           @relation(fields: [examId], references: [id], onDelete: Cascade)
+  marksObtained Float
+  maxMarks      Float
+  createdAt     DateTime       @default(now())
+
+  @@unique([studentId, examId])
+  @@index([studentId])
+}
+
+model LibraryVisit {
+  id              String    @id @default(cuid())
+  studentId       String
+  student         StudentProfile @relation(fields: [studentId], references: [id])
+  entryTime       DateTime  @default(now())
+  exitTime        DateTime?
+  durationMinutes Int?
+
+  @@index([studentId, entryTime])
+}
+
+enum CardApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// A student's request for a time-bound digital library card (the optional paid-membership path —
+/// existing auto-issued cards with no expiry keep working regardless). Branch/department is a
+/// read-only snapshot of the student's own enrollment at application time, not something they can
+/// change here — this is a library record, not a transfer request.
+model LibraryCardApplication {
+  id             String                 @id @default(cuid())
+  studentId      String
+  student        StudentProfile         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  mobileNumber   String
+  photoUrl       String?
+  feeAmount      Int // rupees
+  paid           Boolean                @default(false)
+  status         CardApplicationStatus  @default(PENDING)
+  validYears     Int? // chosen by the librarian at approval time
+  validUntil     DateTime? // computed at approval time
+  reviewedById   String?
+  reviewedAt     DateTime?
+  createdAt      DateTime               @default(now())
+
+  @@index([studentId, status])
+  @@index([status])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@index([userId, read])
+}

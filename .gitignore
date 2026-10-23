@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+.next/
+.env
+.env.local
+backend/uploads/*
+!backend/uploads/.gitkeep
+*.log
+.DS_Store
+*.tsbuildinfo
+.claude/
