@@ -7,6 +7,7 @@ import { requireAuth } from "../middleware/auth";
 import { requireRole } from "../middleware/rbac";
 import { AUTH_COOKIE_NAME } from "../config/constants";
 import { env } from "../config/env";
+import { notifyAdminsNewRegistration } from "../services/notifications";
 
 export const authRouter = Router();
 
@@ -36,12 +37,72 @@ authRouter.post("/login", async (req, res) => {
   if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
     return res.status(401).json({ error: "Invalid credentials" });
   }
+  if (user.isBlocked) {
+    return res.status(403).json({ error: "This account has been blocked by an administrator" });
+  }
 
   const token = signToken({ sub: user.id, role: user.role, email: user.email });
   // The JWT itself lives only in an httpOnly cookie — never in the response body — so it's
   // inaccessible to JS and can't end up in localStorage even by accident.
   res.cookie(AUTH_COOKIE_NAME, token, cookieOptions);
   res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+});
+
+const selfRegisterSchema = z.object({
+  name: z.string().min(1),
+  email: z.string().email(),
+  password: z.string().min(8),
+  rollNumber: z.string().min(1),
+});
+
+/** Public self-registration for students — anyone can submit this form, but an account is only
+ * ever created when the roll number matches an unused entry on the admin-maintained roster
+ * (AllowedRollNumber). That roster is the actual verification; there's no "pending approval"
+ * state — a match creates and logs the student in immediately, a non-match is flatly rejected. */
+authRouter.post("/register-self", async (req, res) => {
+  const parsed = selfRegisterSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.flatten() });
+  }
+  const { name, email, password, rollNumber } = parsed.data;
+
+  const existingUser = await prisma.user.findUnique({ where: { email } });
+  if (existingUser) {
+    return res.status(409).json({ error: "An account with that email already exists" });
+  }
+
+  const roster = await prisma.allowedRollNumber.findUnique({ where: { rollNumber }, include: { department: true } });
+  if (!roster) {
+    return res.status(404).json({ error: "This roll number isn't recognized — contact your admin to get enrolled" });
+  }
+  if (roster.used) {
+    return res.status(409).json({ error: "This roll number has already been registered — try logging in instead" });
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+
+  const user = await prisma.$transaction(async (tx) => {
+    const created = await tx.user.create({ data: { email, passwordHash, name, role: "STUDENT" } });
+    await tx.studentProfile.create({
+      data: {
+        userId: created.id,
+        departmentId: roster.departmentId,
+        year: roster.year,
+        semester: roster.semester,
+        section: roster.section,
+        rollNumber: roster.rollNumber,
+        libraryCardId: `LIB-${roster.department.code}-${roster.rollNumber}`,
+      },
+    });
+    await tx.allowedRollNumber.update({ where: { id: roster.id }, data: { used: true } });
+    return created;
+  });
+
+  await notifyAdminsNewRegistration({ name: user.name, rollNumber: roster.rollNumber, department: roster.department.name });
+
+  const token = signToken({ sub: user.id, role: user.role, email: user.email });
+  res.cookie(AUTH_COOKIE_NAME, token, cookieOptions);
+  res.status(201).json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
 });
 
 authRouter.post("/logout", (_req, res) => {

@@ -61,6 +61,22 @@ export async function notifyNewNotice(notice: { title: string; category: string;
   });
 }
 
+/** A student self-registered and was auto-verified against the roll-number roster — every admin
+ * gets told, since they're the ones who maintain that roster and manage accounts. */
+export async function notifyAdminsNewRegistration(student: { name: string; rollNumber: string; department: string }) {
+  const admins = await prisma.user.findMany({ where: { role: "ADMIN" }, select: { id: true } });
+  if (admins.length === 0) return;
+
+  await prisma.notification.createMany({
+    data: admins.map((admin) => ({
+      userId: admin.id,
+      type: "GENERAL" as const,
+      title: `New student registered: ${student.name}`,
+      body: `${student.name} (${student.rollNumber}, ${student.department}) self-registered and was automatically verified against the roll-number roster.`,
+    })),
+  });
+}
+
 /** New assignment posted — notify every student in that department/year/semester. */
 export async function notifyNewAssignment(assignment: {
   title: string;

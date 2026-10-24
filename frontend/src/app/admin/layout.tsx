@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, Users, Building2, FileText, Bell, CalendarDays, BookMarked } from "lucide-react";
+import { LayoutDashboard, Users, Building2, FileText, Bell, CalendarDays, BookMarked, ListChecks } from "lucide-react";
 import { getCurrentUser, logout, type AuthUser } from "@/lib/api";
 import Topbar from "@/components/Topbar";
 import NavIcon, { type NavColor } from "@/components/NavIcon";
@@ -11,6 +11,7 @@ import NavIcon, { type NavColor } from "@/components/NavIcon";
 const NAV_ITEMS: { href: string; label: string; icon: typeof LayoutDashboard; color: NavColor }[] = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard, color: "indigo" },
   { href: "/admin/users", label: "Users", icon: Users, color: "rose" },
+  { href: "/admin/roll-numbers", label: "Roll Numbers", icon: ListChecks, color: "lime" },
   { href: "/admin/departments", label: "Departments", icon: Building2, color: "teal" },
   { href: "/admin/documents", label: "Documents", icon: FileText, color: "fuchsia" },
   { href: "/admin/notices", label: "Notices", icon: Bell, color: "amber" },

@@ -1,3 +1,5 @@
+import { openOrShareBlob } from "./fileOpen";
+
 // In production NEXT_PUBLIC_API_URL is "/api", proxied same-origin to the Railway backend via
 // next.config.js's rewrite (see there for why) — "/auth/login" becomes "/api/auth/login" on the wire.
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -284,13 +286,7 @@ export async function downloadAssignmentFile(id: string, title: string) {
   const res = await fetch(`${API_URL}/student/assignments/${id}/file`, { credentials: "include" });
   if (!res.ok) throw new Error("Could not download attachment");
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.target = "_blank";
-  a.download = title;
-  a.click();
-  URL.revokeObjectURL(url);
+  await openOrShareBlob(blob, title);
 }
 
 export interface Notice {
@@ -322,14 +318,7 @@ export async function openDocument(id: string, title: string) {
   });
   if (!res.ok) throw new Error("Could not open document");
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  a.download = title;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  await openOrShareBlob(blob, title);
 }
 
 export interface ChatResponse {
@@ -455,9 +444,19 @@ export function getLibraryAnalytics() {
 
 // --- Notifications ---
 
+export type NotificationType =
+  | "NOTICE"
+  | "EXAM"
+  | "ASSIGNMENT"
+  | "TIMETABLE"
+  | "LIBRARY_DUE"
+  | "LIBRARY_AVAILABLE"
+  | "ATTENDANCE"
+  | "GENERAL";
+
 export interface AppNotification {
   id: string;
-  type: string;
+  type: NotificationType;
   title: string;
   body: string;
   read: boolean;
@@ -627,6 +626,7 @@ export interface AdminUser {
   name: string;
   email: string;
   role: AuthUser["role"];
+  isBlocked: boolean;
   createdAt: string;
   department: string | null;
   rollNumber: string | null;
@@ -691,6 +691,49 @@ export interface RegisterUserInput {
 
 export function registerUser(data: RegisterUserInput) {
   return request<{ user: AuthUser }>("/auth/register", { method: "POST", body: JSON.stringify(data) });
+}
+
+// --- Student self-registration (verified against the admin's roll-number roster) ---
+
+export function registerSelf(data: { name: string; email: string; password: string; rollNumber: string }) {
+  return request<{ user: AuthUser }>("/auth/register-self", { method: "POST", body: JSON.stringify(data) });
+}
+
+// --- Admin: roll-number roster + account blocking ---
+
+export interface RollNumberEntry {
+  id: string;
+  rollNumber: string;
+  department: string;
+  year: number;
+  semester: number;
+  section: string;
+  used: boolean;
+  createdAt: string;
+}
+
+export function getRollNumberRoster() {
+  return request<{ entries: RollNumberEntry[] }>("/admin/roll-numbers");
+}
+
+export interface BulkRollNumberResult {
+  results: { line: string; status: "added" | "skipped"; reason?: string }[];
+  added: number;
+}
+
+export function bulkAddRollNumbers(lines: string) {
+  return request<BulkRollNumberResult>("/admin/roll-numbers/bulk", { method: "POST", body: JSON.stringify({ lines }) });
+}
+
+export function deleteRollNumberEntry(id: string) {
+  return request<{ ok: boolean }>(`/admin/roll-numbers/${id}`, { method: "DELETE" });
+}
+
+export function setUserBlocked(id: string, blocked: boolean) {
+  return request<{ user: { id: string; isBlocked: boolean } }>(`/admin/users/${id}/block`, {
+    method: "PATCH",
+    body: JSON.stringify({ blocked }),
+  });
 }
 
 // --- Assignments (faculty/admin create & manage) ---
@@ -818,11 +861,5 @@ export async function downloadHallTicket(examId: string, subject: string) {
     throw new Error(body.error ?? "Could not generate hall ticket");
   }
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.target = "_blank";
-  a.download = `hall-ticket-${subject.replace(/\s+/g, "-")}.pdf`;
-  a.click();
-  URL.revokeObjectURL(url);
+  await openOrShareBlob(blob, `hall-ticket-${subject.replace(/\s+/g, "-")}.pdf`);
 }

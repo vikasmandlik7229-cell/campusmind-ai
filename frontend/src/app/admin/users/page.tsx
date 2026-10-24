@@ -6,11 +6,12 @@ import {
   registerUser,
   deleteUser,
   getDepartments,
+  setUserBlocked,
   type AdminUser,
   type Department,
   type RegisterUserInput,
 } from "@/lib/api";
-import { Trash2, UserPlus } from "lucide-react";
+import { Trash2, UserPlus, Ban, CheckCircle2 } from "lucide-react";
 import Toast, { type ToastMessage } from "@/components/Toast";
 
 const ROLES: RegisterUserInput["role"][] = ["STUDENT", "FACULTY", "LIBRARIAN", "ADMIN"];
@@ -93,6 +94,16 @@ export default function AdminUsersPage() {
       load();
     } catch (err) {
       setToast({ id: Date.now(), type: "error", title: err instanceof Error ? err.message : "Failed to remove user" });
+    }
+  }
+
+  async function handleToggleBlock(user: AdminUser) {
+    try {
+      await setUserBlocked(user.id, !user.isBlocked);
+      setToast({ id: Date.now(), type: "success", title: user.isBlocked ? `Unblocked ${user.name}` : `Blocked ${user.name}` });
+      load();
+    } catch (err) {
+      setToast({ id: Date.now(), type: "error", title: err instanceof Error ? err.message : "Failed to update" });
     }
   }
 
@@ -242,6 +253,7 @@ export default function AdminUsersPage() {
                 <th className="px-4 py-3 font-medium">Email</th>
                 <th className="px-4 py-3 font-medium">Role</th>
                 <th className="px-4 py-3 font-medium">Department</th>
+                <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium"></th>
               </tr>
             </thead>
@@ -254,10 +266,30 @@ export default function AdminUsersPage() {
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">{u.role}</span>
                   </td>
                   <td className="px-4 py-3 text-slate-600">{u.department ?? "—"}</td>
-                  <td className="px-4 py-3 text-right">
-                    <button onClick={() => handleDelete(u)} className="rounded-md border border-red-200 p-1.5 text-red-500 hover:bg-red-50" aria-label="Remove user">
-                      <Trash2 size={14} />
-                    </button>
+                  <td className="px-4 py-3">
+                    {u.isBlocked ? (
+                      <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600">Blocked</span>
+                    ) : (
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Active</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex justify-end gap-2">
+                      <button
+                        onClick={() => handleToggleBlock(u)}
+                        className={
+                          "rounded-md border p-1.5 " +
+                          (u.isBlocked ? "border-emerald-200 text-emerald-600 hover:bg-emerald-50" : "border-amber-200 text-amber-600 hover:bg-amber-50")
+                        }
+                        aria-label={u.isBlocked ? "Unblock user" : "Block user"}
+                        title={u.isBlocked ? "Unblock" : "Block"}
+                      >
+                        {u.isBlocked ? <CheckCircle2 size={14} /> : <Ban size={14} />}
+                      </button>
+                      <button onClick={() => handleDelete(u)} className="rounded-md border border-red-200 p-1.5 text-red-500 hover:bg-red-50" aria-label="Remove user">
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

@@ -17,6 +17,7 @@ import {
   type LibraryOverviewData,
   type MyCardApplicationStatus,
 } from "@/lib/api";
+import { openOrShareBlob } from "@/lib/fileOpen";
 
 // Refresh a little before the token actually expires, so the QR on screen never goes stale
 // while the student is looking at it.
@@ -93,12 +94,10 @@ export default function LibraryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function downloadCard() {
+  async function downloadCard() {
     if (!qrDataUrl || !card) return;
-    const a = document.createElement("a");
-    a.href = qrDataUrl;
-    a.download = `${card.libraryCardId}-qr.png`;
-    a.click();
+    const blob = await (await fetch(qrDataUrl)).blob();
+    await openOrShareBlob(blob, `${card.libraryCardId}-qr.png`);
   }
 
   async function handleCancelReservation(id: string) {

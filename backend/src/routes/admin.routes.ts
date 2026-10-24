@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { z } from "zod";
 import { requireAuth } from "../middleware/auth";
 import { requireRole } from "../middleware/rbac";
 import { prisma } from "../db/prisma";
@@ -32,6 +33,7 @@ adminRouter.get("/users", async (_req, res) => {
       name: true,
       email: true,
       role: true,
+      isBlocked: true,
       createdAt: true,
       studentProfile: { include: { department: true } },
       facultyProfile: { include: { department: true } },
@@ -45,11 +47,27 @@ adminRouter.get("/users", async (_req, res) => {
       name: u.name,
       email: u.email,
       role: u.role,
+      isBlocked: u.isBlocked,
       createdAt: u.createdAt.toISOString().slice(0, 10),
       department: u.studentProfile?.department.name ?? u.facultyProfile?.department.name ?? null,
       rollNumber: u.studentProfile?.rollNumber ?? null,
     })),
   });
+});
+
+adminRouter.patch("/users/:id/block", async (req, res) => {
+  if (req.params.id === req.user!.sub) {
+    return res.status(400).json({ error: "You can't block your own account" });
+  }
+  const blocked = req.body?.blocked;
+  if (typeof blocked !== "boolean") {
+    return res.status(400).json({ error: "`blocked` (boolean) is required" });
+  }
+
+  const user = await prisma.user.update({ where: { id: req.params.id }, data: { isBlocked: blocked } }).catch(() => null);
+  if (!user) return res.status(404).json({ error: "User not found" });
+
+  res.json({ user: { id: user.id, isBlocked: user.isBlocked } });
 });
 
 /** Students in every department, each with their current attendance % — the admin-wide
@@ -94,6 +112,88 @@ adminRouter.delete("/users/:id", async (req, res) => {
     });
   }
 
+  res.json({ ok: true });
+});
+
+// --- Roll-number roster (what self-registration checks against) ---
+
+adminRouter.get("/roll-numbers", async (_req, res) => {
+  const entries = await prisma.allowedRollNumber.findMany({
+    include: { department: true },
+    orderBy: { createdAt: "desc" },
+  });
+
+  res.json({
+    entries: entries.map((e) => ({
+      id: e.id,
+      rollNumber: e.rollNumber,
+      department: e.department.name,
+      year: e.year,
+      semester: e.semester,
+      section: e.section,
+      used: e.used,
+      createdAt: e.createdAt.toISOString().slice(0, 10),
+    })),
+  });
+});
+
+const bulkRollNumberSchema = z.object({
+  // One entry per line: rollNumber,departmentCode,year,semester,section
+  lines: z.string().min(1),
+});
+
+adminRouter.post("/roll-numbers/bulk", async (req, res) => {
+  const parsed = bulkRollNumberSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "`lines` is required" });
+
+  const departments = await prisma.department.findMany();
+  const deptByCode = new Map(departments.map((d) => [d.code.toUpperCase(), d]));
+
+  const results: { line: string; status: "added" | "skipped"; reason?: string }[] = [];
+
+  for (const rawLine of parsed.data.lines.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const parts = line.split(",").map((p) => p.trim());
+    if (parts.length !== 5) {
+      results.push({ line, status: "skipped", reason: "Expected rollNumber,deptCode,year,semester,section" });
+      continue;
+    }
+    const [rollNumber, deptCode, yearStr, semesterStr, section] = parts;
+    const department = deptByCode.get(deptCode.toUpperCase());
+    if (!department) {
+      results.push({ line, status: "skipped", reason: `Unknown department code "${deptCode}"` });
+      continue;
+    }
+    const year = Number(yearStr);
+    const semester = Number(semesterStr);
+    if (!Number.isInteger(year) || !Number.isInteger(semester)) {
+      results.push({ line, status: "skipped", reason: "Year/semester must be numbers" });
+      continue;
+    }
+
+    const existing = await prisma.allowedRollNumber.findUnique({ where: { rollNumber } });
+    if (existing) {
+      results.push({ line, status: "skipped", reason: "Roll number already on the roster" });
+      continue;
+    }
+
+    await prisma.allowedRollNumber.create({
+      data: { rollNumber, departmentId: department.id, year, semester, section, addedById: req.user!.sub },
+    });
+    results.push({ line, status: "added" });
+  }
+
+  res.status(201).json({ results, added: results.filter((r) => r.status === "added").length });
+});
+
+adminRouter.delete("/roll-numbers/:id", async (req, res) => {
+  const entry = await prisma.allowedRollNumber.findUnique({ where: { id: req.params.id } });
+  if (!entry) return res.status(404).json({ error: "Entry not found" });
+  if (entry.used) return res.status(409).json({ error: "This roll number has already been used to register — can't remove it" });
+
+  await prisma.allowedRollNumber.delete({ where: { id: entry.id } });
   res.json({ ok: true });
 });
 

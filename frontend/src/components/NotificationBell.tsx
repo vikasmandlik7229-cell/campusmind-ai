@@ -1,12 +1,42 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { Bell } from "lucide-react";
 import { getNotifications, markNotificationRead, markAllNotificationsRead, type AppNotification } from "@/lib/api";
 
 const POLL_INTERVAL_MS = 60_000;
 
+/** Where clicking a notification should take you, per role and notification type — only pages
+ * that actually exist for that role are listed; anything else just marks it read in place. */
+const ROUTE_BY_ROLE_AND_TYPE: Record<string, Partial<Record<AppNotification["type"], string>>> = {
+  student: {
+    NOTICE: "notices",
+    TIMETABLE: "timetable",
+    LIBRARY_DUE: "library",
+    LIBRARY_AVAILABLE: "library",
+    ATTENDANCE: "attendance",
+    ASSIGNMENT: "assignments",
+    EXAM: "exams",
+  },
+  faculty: {
+    NOTICE: "notices",
+    ASSIGNMENT: "assignments",
+    EXAM: "exams",
+  },
+  librarian: {
+    LIBRARY_DUE: "books",
+    LIBRARY_AVAILABLE: "books",
+  },
+  admin: {
+    NOTICE: "notices",
+    TIMETABLE: "timetable",
+  },
+};
+
 export default function NotificationBell() {
+  const router = useRouter();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -37,13 +67,24 @@ export default function NotificationBell() {
   }, []);
 
   async function handleNotificationClick(n: AppNotification) {
-    if (n.read) return;
-    try {
-      await markNotificationRead(n.id);
-      setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
-      setUnreadCount((c) => Math.max(0, c - 1));
-    } catch {
-      // Non-critical — leave the item as-is on failure.
+    if (!n.read) {
+      try {
+        await markNotificationRead(n.id);
+        setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+        setUnreadCount((c) => Math.max(0, c - 1));
+      } catch {
+        // Non-critical — leave the item as-is on failure.
+      }
+    }
+
+    // Clicking is "open this" every time, read or not — only the mark-as-read step above is
+    // skipped once it's already read. Previously the whole handler bailed out on a read
+    // notification, so re-opening one to read it again silently did nothing.
+    const roleBase = pathname.split("/")[1];
+    const target = ROUTE_BY_ROLE_AND_TYPE[roleBase]?.[n.type];
+    if (target) {
+      setOpen(false);
+      router.push(`/${roleBase}/${target}`);
     }
   }
 
@@ -76,7 +117,7 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white shadow-lg">
+        <div className="absolute right-0 z-[100] mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white shadow-lg">
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <p className="text-sm font-semibold text-slate-800">Notifications</p>
             {unreadCount > 0 && (

@@ -76,6 +76,7 @@ model Department {
   documents Document[]
   assignments Assignment[]
   exams     Exam[]
+  allowedRollNumbers AllowedRollNumber[]
 }
 
 model User {
@@ -84,6 +85,7 @@ model User {
   passwordHash String
   name         String
   role         Role
+  isBlocked    Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -95,6 +97,7 @@ model User {
   authoredNotices   Notice[]        @relation("NoticeAuthor")
   notifications     Notification[]
   assignments       Assignment[]    @relation("AssignmentAuthor")
+  addedRollNumbers  AllowedRollNumber[]
 }
 
 model StudentProfile {
@@ -122,6 +125,25 @@ model StudentProfile {
   fines             Fine[]
   grades            Grade[]
   cardApplications  LibraryCardApplication[]
+}
+
+/// The master roster of enrolled students, pre-loaded by admin, that self-registration checks
+/// against — a roll number not on this list (or already used) cannot create an account, which is
+/// the actual enforcement of "only real enrolled students can sign up" rather than just a notice.
+model AllowedRollNumber {
+  id           String     @id @default(cuid())
+  rollNumber   String     @unique
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  year         Int
+  semester     Int
+  section      String
+  used         Boolean    @default(false)
+  addedById    String
+  addedBy      User       @relation(fields: [addedById], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@index([departmentId])
 }
 
 model FacultyProfile {
