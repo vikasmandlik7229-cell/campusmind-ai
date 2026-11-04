@@ -102,6 +102,33 @@ adminRouter.delete("/users/:id", async (req, res) => {
     return res.status(400).json({ error: "You can't delete your own account" });
   }
 
+  const studentProfile = await prisma.studentProfile.findUnique({ where: { userId: req.params.id } });
+
+  if (studentProfile) {
+    // BookIssue/BookReservation/LibraryVisit aren't cascade-deleted by the schema (unlike
+    // attendance/fines/grades/card applications), since they're normally kept as an audit trail —
+    // which previously meant a student who'd EVER borrowed or visited the library could never be
+    // deleted at all, with an error message that didn't even mention why. Block only on records
+    // that are still active (deleting those would orphan a book copy mid-loan or a live
+    // reservation); clear out pure history before deleting the account.
+    const [activeIssue, pendingReservation] = await Promise.all([
+      prisma.bookIssue.findFirst({ where: { studentId: studentProfile.id, status: { not: "RETURNED" } } }),
+      prisma.bookReservation.findFirst({ where: { studentId: studentProfile.id, status: "PENDING" } }),
+    ]);
+    if (activeIssue) {
+      return res.status(409).json({ error: "Can't delete a student with a book currently checked out — return it first" });
+    }
+    if (pendingReservation) {
+      return res.status(409).json({ error: "Can't delete a student with a pending book reservation — cancel it first" });
+    }
+
+    await prisma.$transaction([
+      prisma.bookIssue.deleteMany({ where: { studentId: studentProfile.id } }),
+      prisma.bookReservation.deleteMany({ where: { studentId: studentProfile.id } }),
+      prisma.libraryVisit.deleteMany({ where: { studentId: studentProfile.id } }),
+    ]);
+  }
+
   try {
     await prisma.user.delete({ where: { id: req.params.id } });
   } catch {
