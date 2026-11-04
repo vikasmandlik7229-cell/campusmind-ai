@@ -1,5 +1,6 @@
 import { prisma } from "../db/prisma";
 import type { NotificationType } from "@prisma/client";
+import { sendPush } from "./push";
 
 /** Below this attendance percentage, a student gets an ATTENDANCE notification (same threshold
  * used for exam eligibility elsewhere in the app). Configurable in one place. */
@@ -51,14 +52,12 @@ export async function notifyNewNotice(notice: { title: string; category: string;
 
   if (userIds.length === 0) return;
 
+  const title = `New notice: ${notice.title}`;
+  const body = `A new ${notice.category.toLowerCase()} notice was posted.`;
   await prisma.notification.createMany({
-    data: userIds.map((userId) => ({
-      userId,
-      type: "NOTICE" as const,
-      title: `New notice: ${notice.title}`,
-      body: `A new ${notice.category.toLowerCase()} notice was posted.`,
-    })),
+    data: userIds.map((userId) => ({ userId, type: "NOTICE" as const, title, body })),
   });
+  await sendPush(userIds, title, body, { type: "NOTICE" });
 }
 
 /** A student self-registered and was auto-verified against the roll-number roster — every admin
@@ -67,14 +66,13 @@ export async function notifyAdminsNewRegistration(student: { name: string; rollN
   const admins = await prisma.user.findMany({ where: { role: "ADMIN" }, select: { id: true } });
   if (admins.length === 0) return;
 
+  const title = `New student registered: ${student.name}`;
+  const body = `${student.name} (${student.rollNumber}, ${student.department}) self-registered and was automatically verified against the roll-number roster.`;
+  const adminIds = admins.map((a) => a.id);
   await prisma.notification.createMany({
-    data: admins.map((admin) => ({
-      userId: admin.id,
-      type: "GENERAL" as const,
-      title: `New student registered: ${student.name}`,
-      body: `${student.name} (${student.rollNumber}, ${student.department}) self-registered and was automatically verified against the roll-number roster.`,
-    })),
+    data: adminIds.map((userId) => ({ userId, type: "GENERAL" as const, title, body })),
   });
+  await sendPush(adminIds, title, body, { type: "GENERAL" });
 }
 
 /** New assignment posted — notify every student in that department/year/semester. */
@@ -92,14 +90,12 @@ export async function notifyNewAssignment(assignment: {
   });
   if (userIds.length === 0) return;
 
+  const title = `New assignment: ${assignment.title}`;
+  const body = `Due ${assignment.dueDate.toISOString().slice(0, 10)}.`;
   await prisma.notification.createMany({
-    data: userIds.map((userId) => ({
-      userId,
-      type: "ASSIGNMENT" as const,
-      title: `New assignment: ${assignment.title}`,
-      body: `Due ${assignment.dueDate.toISOString().slice(0, 10)}.`,
-    })),
+    data: userIds.map((userId) => ({ userId, type: "ASSIGNMENT" as const, title, body })),
   });
+  await sendPush(userIds, title, body, { type: "ASSIGNMENT" });
 }
 
 /** A timetable entry was created, changed or removed — notify every student in that cohort. */
@@ -113,14 +109,11 @@ export async function notifyTimetableChange(cohort: {
   const userIds = await studentUserIds(cohort);
   if (userIds.length === 0) return;
 
+  const title = "Timetable updated";
   await prisma.notification.createMany({
-    data: userIds.map((userId) => ({
-      userId,
-      type: "TIMETABLE" as const,
-      title: "Timetable updated",
-      body: cohort.summary,
-    })),
+    data: userIds.map((userId) => ({ userId, type: "TIMETABLE" as const, title, body: cohort.summary })),
   });
+  await sendPush(userIds, title, cohort.summary, { type: "TIMETABLE" });
 }
 
 /** A book copy was just returned — tell the oldest pending reservation holder (if any) it's
@@ -133,14 +126,12 @@ export async function notifyReservationAvailable(bookId: string, bookTitle: stri
   });
   if (!reservation) return;
 
+  const title = "Reserved book now available";
+  const body = `"${bookTitle}" is now available — visit the library to check it out before someone else does.`;
   await prisma.notification.create({
-    data: {
-      userId: reservation.student.userId,
-      type: "LIBRARY_AVAILABLE",
-      title: "Reserved book now available",
-      body: `"${bookTitle}" is now available — visit the library to check it out before someone else does.`,
-    },
+    data: { userId: reservation.student.userId, type: "LIBRARY_AVAILABLE", title, body },
   });
+  await sendPush([reservation.student.userId], title, body, { type: "LIBRARY_AVAILABLE" });
 }
 
 /** Periodic check: any active book loan due tomorrow gets a LIBRARY_DUE notification. */
@@ -160,14 +151,10 @@ export async function checkBooksDueTomorrow() {
   for (const issue of dueTomorrow) {
     const userId = issue.student.userId;
     if (await alreadyNotifiedToday(userId, "LIBRARY_DUE")) continue;
-    await prisma.notification.create({
-      data: {
-        userId,
-        type: "LIBRARY_DUE",
-        title: "Book due tomorrow",
-        body: `"${issue.bookCopy.book.title}" is due tomorrow (${issue.dueDate.toISOString().slice(0, 10)}).`,
-      },
-    });
+    const title = "Book due tomorrow";
+    const body = `"${issue.bookCopy.book.title}" is due tomorrow (${issue.dueDate.toISOString().slice(0, 10)}).`;
+    await prisma.notification.create({ data: { userId, type: "LIBRARY_DUE", title, body } });
+    await sendPush([userId], title, body, { type: "LIBRARY_DUE" });
     created += 1;
   }
 
@@ -182,6 +169,7 @@ export async function checkBooksDueTomorrow() {
     for (const librarian of librarians) {
       if (await alreadySentToday(librarian.id, "LIBRARY_DUE", title)) continue;
       await prisma.notification.create({ data: { userId: librarian.id, type: "LIBRARY_DUE", title, body } });
+      await sendPush([librarian.id], title, body, { type: "LIBRARY_DUE" });
       created += 1;
     }
   }
@@ -204,14 +192,10 @@ export async function checkAttendanceThresholds() {
     if (percent >= ATTENDANCE_THRESHOLD_PERCENT) continue;
 
     if (await alreadyNotifiedToday(profile.userId, "ATTENDANCE")) continue;
-    await prisma.notification.create({
-      data: {
-        userId: profile.userId,
-        type: "ATTENDANCE",
-        title: "Attendance below threshold",
-        body: `Your attendance is ${percent}%, below the ${ATTENDANCE_THRESHOLD_PERCENT}% minimum required for exam eligibility.`,
-      },
-    });
+    const title = "Attendance below threshold";
+    const body = `Your attendance is ${percent}%, below the ${ATTENDANCE_THRESHOLD_PERCENT}% minimum required for exam eligibility.`;
+    await prisma.notification.create({ data: { userId: profile.userId, type: "ATTENDANCE", title, body } });
+    await sendPush([profile.userId], title, body, { type: "ATTENDANCE" });
     created += 1;
   }
   return created;
@@ -239,11 +223,11 @@ export async function checkAssignmentsDueSoon() {
       year: assignment.year,
       semester: assignment.semester,
     });
+    const body = `"${assignment.title}" is due tomorrow.`;
     for (const userId of userIds) {
       if (await alreadySentToday(userId, "ASSIGNMENT", title)) continue;
-      await prisma.notification.create({
-        data: { userId, type: "ASSIGNMENT", title, body: `"${assignment.title}" is due tomorrow.` },
-      });
+      await prisma.notification.create({ data: { userId, type: "ASSIGNMENT", title, body } });
+      await sendPush([userId], title, body, { type: "ASSIGNMENT" });
       created += 1;
     }
   }
@@ -273,11 +257,11 @@ export async function checkUpcomingLectures() {
       semester: entry.semester,
       section: entry.section,
     });
+    const body = `${entry.subject} starts at ${entry.startTime} in ${entry.room}.`;
     for (const userId of userIds) {
       if (await alreadySentToday(userId, "TIMETABLE", title)) continue;
-      await prisma.notification.create({
-        data: { userId, type: "TIMETABLE", title, body: `${entry.subject} starts at ${entry.startTime} in ${entry.room}.` },
-      });
+      await prisma.notification.create({ data: { userId, type: "TIMETABLE", title, body } });
+      await sendPush([userId], title, body, { type: "TIMETABLE" });
       created += 1;
     }
   }

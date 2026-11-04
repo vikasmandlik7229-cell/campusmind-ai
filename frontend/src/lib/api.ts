@@ -48,8 +48,35 @@ export async function login(email: string, password: string) {
   });
 }
 
+export const PUSH_TOKEN_STORAGE_KEY = "campusmind_push_token";
+
 export async function logout() {
+  // Best-effort: stop pushing to this device for the account that's logging out, so a shared
+  // device doesn't keep notifying someone who's no longer signed in on it. Never blocks logout.
+  try {
+    const token = typeof window !== "undefined" ? localStorage.getItem(PUSH_TOKEN_STORAGE_KEY) : null;
+    if (token) {
+      await unregisterPushToken(token);
+      localStorage.removeItem(PUSH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Non-critical.
+  }
   await request<{ ok: boolean }>("/auth/logout", { method: "POST" });
+}
+
+export async function registerPushToken(token: string) {
+  await request<{ ok: boolean }>("/notifications/push-token", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function unregisterPushToken(token: string) {
+  await request<{ ok: boolean }>("/notifications/push-token", {
+    method: "DELETE",
+    body: JSON.stringify({ token }),
+  });
 }
 
 export async function getCurrentUser(): Promise<AuthUser | null> {

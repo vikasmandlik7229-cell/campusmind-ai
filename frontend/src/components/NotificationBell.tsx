@@ -9,7 +9,7 @@ const POLL_INTERVAL_MS = 60_000;
 
 /** Where clicking a notification should take you, per role and notification type — only pages
  * that actually exist for that role are listed; anything else just marks it read in place. */
-const ROUTE_BY_ROLE_AND_TYPE: Record<string, Partial<Record<AppNotification["type"], string>>> = {
+export const ROUTE_BY_ROLE_AND_TYPE: Record<string, Partial<Record<AppNotification["type"], string>>> = {
   student: {
     NOTICE: "notices",
     TIMETABLE: "timetable",

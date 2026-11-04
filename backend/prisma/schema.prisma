@@ -98,6 +98,20 @@ model User {
   notifications     Notification[]
   assignments       Assignment[]    @relation("AssignmentAuthor")
   addedRollNumbers  AllowedRollNumber[]
+  pushTokens        PushToken[]
+}
+
+/// A device's Firebase Cloud Messaging token, registered by the app after login so real push
+/// notifications (shown even when the app is closed) can be sent, in addition to the in-app
+/// Notification rows this app already polls for. One user can have several (multiple devices).
+model PushToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model StudentProfile {
