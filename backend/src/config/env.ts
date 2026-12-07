@@ -14,7 +14,9 @@ export const env = {
   databaseUrl: required("DATABASE_URL"),
   jwtSecret: required("JWT_SECRET"),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "7d",
-  frontendOrigin: process.env.FRONTEND_ORIGIN ?? "http://localhost:3000",
+  // Comma-separated so the same backend can accept both a browser on this machine
+  // (localhost) and a phone on the same WiFi network hitting the laptop's LAN IP.
+  frontendOrigins: (process.env.FRONTEND_ORIGIN ?? "http://localhost:3000").split(",").map((o) => o.trim()),
   groqApiKey: process.env.GROQ_API_KEY ?? "",
   groqModel: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b",
   voyageApiKey: process.env.VOYAGE_API_KEY ?? "",

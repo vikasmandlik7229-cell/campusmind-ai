@@ -22,7 +22,15 @@ export const app = express();
 
 // `credentials: true` + an explicit origin (not "*") are both required for the browser to
 // accept and send the httpOnly auth cookie across the frontend's and backend's ports.
-app.use(cors({ origin: env.frontendOrigin, credentials: true }));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || env.frontendOrigins.includes(origin)) callback(null, true);
+      else callback(new Error("Not allowed by CORS"));
+    },
+    credentials: true,
+  }),
+);
 app.use(cookieParser());
 app.use(express.json());
 

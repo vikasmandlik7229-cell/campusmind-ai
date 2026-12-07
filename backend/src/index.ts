@@ -7,8 +7,10 @@ const NOTIFICATION_CHECK_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 // 30 minutes would regularly miss it entirely.
 const LECTURE_REMINDER_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
-app.listen(env.port, () => {
-  console.log(`CampusMind AI backend listening on http://localhost:${env.port}`);
+// Bound to all interfaces (not just 127.0.0.1) so a phone on the same WiFi network can reach
+// this backend via the laptop's LAN IP, not just from the laptop itself.
+app.listen(env.port, "0.0.0.0", () => {
+  console.log(`CampusMind AI backend listening on http://0.0.0.0:${env.port}`);
 
   runPeriodicNotificationChecks()
     .then(({ dueTomorrow, attendance, assignmentsDue }) =>
